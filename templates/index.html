@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Async Image Processor</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+    <div class="container">
+        <h1>📸 Batch Image Processor</h1>
+        <p>Upload multiple images for async processing</p>
+        
+        <div class="upload-section">
+            <input type="file" id="fileInput" multiple accept="image/*">
+            <button onclick="uploadFiles()">Upload & Process</button>
+        </div>
+        
+        <div id="progressContainer"></div>
+    </div>
+    
+    <script>
+        async function uploadFiles() {
+            const fileInput = document.getElementById('fileInput');
+            const files = fileInput.files;
+            
+            if (files.length === 0) {
+                alert('Please select images first');
+                return;
+            }
+            
+            const formData = new FormData();
+            for (let file of files) {
+                formData.append('files[]', file);
+            }
+            
+            try {
+                const response = await fetch('/upload', {
+                    method: 'POST',
+                    body: formData
+                });
+                
+                if (!response.ok) {
+                    throw new Error('Upload failed: ' + response.status);
+                }
+                
+                const data = await response.json();
+                console.log('Upload response:', data);
+                
+                if (data.tasks && data.tasks.length > 0) {
+                    monitorTasks(data.tasks);
+                }
+            } catch (error) {
+                console.error('Upload error:', error);
+                alert('Upload failed: ' + error.message);
+            }
+        }
+
+        function monitorTasks(tasks) {
+            const container = document.getElementById('progressContainer');
+            container.innerHTML = '';
+            
+            tasks.forEach(task => {
+                const taskDiv = document.createElement('div');
+                taskDiv.className = 'task-item';
+                taskDiv.id = 'task-' + task.task_id;
+                taskDiv.innerHTML = '<span>' + task.filename + '</span>' +
+                    '<div class="progress-bar">' +
+                    '<div class="progress-fill" style="width: 0%"></div>' +
+                    '</div>' +
+                    '<span class="status">Processing...</span>';
+                container.appendChild(taskDiv);
+                
+                checkTaskStatus(task.task_id, task.filename);
+            });
+        }
+
+        async function checkTaskStatus(taskId, filename) {
+            const maxAttempts = 60;
+            let attempts = 0;
+            
+            const interval = setInterval(async () => {
+                attempts++;
+                
+                if (attempts > maxAttempts) {
+                    clearInterval(interval);
+                    return;
+                }
+                
+                try {
+                    const response = await fetch('/status/' + taskId);
+                    const data = await response.json();
+                    
+                    const taskDiv = document.getElementById('task-' + taskId);
+                    if (!taskDiv) return;
+                    
+                    const progressFill = taskDiv.querySelector('.progress-fill');
+                    const statusSpan = taskDiv.querySelector('.status');
+                    
+                    if (data.state === 'SUCCESS') {
+                        progressFill.style.width = '100%';
+                        statusSpan.textContent = '✓ Complete';
+                        statusSpan.className = 'status success';
+                        
+                        const downloadLink = document.createElement('a');
+                        downloadLink.href = '/download/processed_' + filename;
+                        downloadLink.textContent = ' Download';
+                        downloadLink.className = 'download-btn';
+                        taskDiv.appendChild(downloadLink);
+                        
+                        clearInterval(interval);
+                    } else if (data.state === 'FAILURE') {
+                        statusSpan.textContent = '✗ Failed';
+                        statusSpan.className = 'status error';
+                        clearInterval(interval);
+                    } else {
+                        progressFill.style.width = '50%';
+                    }
+                } catch (error) {
+                    console.error('Status check error:', error);
+                }
+            }, 1000);
+        }
+    </script>
+</body>
+</html>
